@@ -12,6 +12,7 @@ import paramiko
 from PyQt6.QtCore import QObject, QThread, QTimer, pyqtSignal
 
 from .app_logging import get_logger
+from .connection import is_connection_lost
 from .transfers import download_tree, get_file, put_file, upload_tree
 
 Direction = Literal["upload", "download"]
@@ -93,8 +94,12 @@ class _JobThread(QThread):
                         self.preserve_timestamps,
                     )
         except Exception as error:
-            get_logger().error("Transfer failed: %s", job.label, exc_info=True)
-            self.error = str(error) or type(error).__name__
+            if self.cancelled or is_connection_lost(error):
+                get_logger().warning("Transfer interrupted: %s: %s", job.label, str(error) or type(error).__name__)
+                self.error = "Canceled" if self.cancelled else "Connection lost"
+            else:
+                get_logger().error("Transfer failed: %s", job.label, exc_info=True)
+                self.error = str(error) or type(error).__name__
 
 
 class TransferQueue(QObject):
@@ -107,6 +112,7 @@ class TransferQueue(QObject):
         super().__init__(parent)
         self.jobs: list[TransferJob] = []
         self._sftp: paramiko.SFTPClient | None = None
+        self._paused = False        # the connection was lost and is being restored: queued jobs wait for it
         self._thread: _JobThread | None = None
         self._bytes = 0
         self._last_tick = time.monotonic()
@@ -127,6 +133,14 @@ class TransferQueue(QObject):
 
     def set_sftp(self, sftp: paramiko.SFTPClient | None) -> None:
         self._sftp = sftp
+        if sftp is not None and self._paused:
+            self._paused = False
+            self._start_next()
+
+    def pause(self) -> None:
+        """The connection is gone but being restored: queued jobs stay queued until set_sftp gives a new one."""
+        self._sftp = None
+        self._paused = True
 
     def enqueue(self, job: TransferJob) -> None:
         self.jobs.append(job)
@@ -135,6 +149,7 @@ class TransferQueue(QObject):
 
     def abort_all(self, reason: str = "Disconnected") -> None:
         self._sftp = None
+        self._paused = False
         for job in self.jobs_in(QUEUED):
             job.state, job.error = FAILED, reason
         if self._thread is not None:
@@ -160,6 +175,8 @@ class TransferQueue(QObject):
         if not queued:
             return
         job = queued[0]
+        if self._sftp is None and self._paused:
+            return
         if self._sftp is None:
             job.state, job.error = FAILED, "Not connected"
             self.changed.emit()

@@ -358,3 +358,64 @@ def test_unsafe_password_is_advice_and_does_not_block_connection(qapp, monkeypat
     )]
     assert len(started) == 1
     tab.close()
+
+
+def test_a_lost_connection_reconnects_to_the_same_folder_and_keeps_the_queue(qapp, monkeypatch) -> None:
+    from sftp_tools.transfer_queue import TransferJob
+    tab = client_tab.SftpClientTab()
+    dead_ssh = Mock()
+    dead_ssh.get_transport.return_value.is_active.return_value = False
+    tab._ssh, tab._sftp = dead_ssh, Mock()
+    tab.queue.set_sftp(tab._sftp)
+    tab._connection_values = ("host", 22, "user", "", "")
+    tab.remote_path.setText("/var/home/user/Games")
+    started = []
+    monkeypatch.setattr(tab, "_start_connection", lambda values: started.append(values))
+    errors = []
+    monkeypatch.setattr(client_tab.PlainMessageBox, "critical", lambda *a: errors.append(a))
+
+    tab.queue._thread = Mock()              # a transfer is running: the next job waits its turn
+    job = TransferJob("upload", "a.pkg", "/var/home/user/Games/a.pkg", False)
+    tab.queue.jobs.append(job)
+    tab.refresh_remote()
+    tab.queue._thread = None
+    tab.queue._start_next()                 # the running transfer ended: the queue waits for the new connection
+
+    assert started == [("host", 22, "user", "", "")]
+    assert tab._ssh is None and tab._sftp is None
+    assert tab._reconnect_to == "/var/home/user/Games"
+    assert job.state == "queued" and errors == []
+
+    new_sftp = Mock()
+    monkeypatch.setattr(tab, "refresh_remote", lambda: None)
+    started_jobs = []
+    monkeypatch.setattr(tab.queue, "_start_next", lambda: started_jobs.append(True))
+    tab._connected((Mock(), new_sftp))
+    assert tab.remote_path.text() == "/var/home/user/Games"
+    assert tab.queue._sftp is new_sftp and started_jobs
+
+
+def test_a_failed_reconnect_fails_the_queue_and_says_so(qapp, monkeypatch) -> None:
+    from sftp_tools.transfer_queue import TransferJob
+    tab = client_tab.SftpClientTab()
+    tab._reconnect_to = "/srv"
+    tab.queue.pause()
+    job = TransferJob("upload", "a", "/srv/a", False)
+    tab.queue.jobs.append(job)
+    shown = []
+    monkeypatch.setattr(client_tab.PlainMessageBox, "critical", lambda _p, _t, message: shown.append(message))
+
+    tab._show_task_error("timed out")
+
+    assert job.state == "failed" and job.error == "Connection lost"
+    assert shown and "could not be restored" in shown[0]
+
+
+def test_a_missing_local_folder_keeps_the_folder_that_was_shown(qapp, tmp_path, monkeypatch) -> None:
+    tab, _rows = _local_tab(tmp_path)
+    shown = []
+    monkeypatch.setattr(client_tab.PlainMessageBox, "critical", lambda *a: shown.append(a))
+    tab.local_path.setText(str(tmp_path / "gone"))
+    tab.refresh_local()
+    assert tab.local_path.text() == str(tmp_path)
+    assert len(shown) == 1

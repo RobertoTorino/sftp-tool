@@ -33,7 +33,12 @@ from PyQt6.QtWidgets import (
 from .core.theme import muted
 
 from .app_logging import ErrorCallbackHandler, get_logger
-from .connection import UnknownHostKeyError, save_trusted_host_key, validate_password_requirements
+from .connection import (
+    UnknownHostKeyError,
+    is_connection_lost,
+    save_trusted_host_key,
+    validate_password_requirements,
+)
 from .profiles import ConnectionProfile, ConnectionProfileStore
 from .settings import config_dir
 
@@ -150,8 +155,12 @@ class TaskRunner(QThread):
         try:
             self.succeeded.emit(self.operation())
         except Exception as error:
-            get_logger().error("Background task failed", exc_info=True)
-            self.failed.emit(str(error))
+            if is_connection_lost(error):
+                # The server or the network dropped the session: not a fault of the app, so no ERROR.
+                get_logger().warning("Connection lost: %s", str(error) or type(error).__name__)
+            else:
+                get_logger().error("Background task failed", exc_info=True)
+            self.failed.emit(str(error) or type(error).__name__)
 
 
 PASSWORD_RULES = ("Password rules: 8 characters, 1 uppercase letter, 1 number, 1 special character "

@@ -5,8 +5,13 @@ restart, sshd_config)."""
 
 from __future__ import annotations
 
+# socket.getaddrinfo encodes every host name with the idna codec, which Python imports the first time it is used.
+# In the one-file exe that late import can fail ("LookupError: unknown encoding: idna"): load it, and the modules it
+# needs, at start-up, so the codec is registered before any connection is made.
+import encodings.idna  # noqa: F401
 import os
 import re
+import socket
 import time
 from pathlib import Path
 
@@ -134,6 +139,20 @@ def connect_ssh(
     if last_error:
         raise last_error
     raise RuntimeError("Connection failed")
+
+
+def is_connection_lost(error: BaseException) -> bool:
+    """True when *error* means the SSH connection is gone (the server dropped it, went to sleep, the network went
+    away), not that the operation itself was refused."""
+    if isinstance(error, (EOFError, ConnectionError, socket.timeout)):
+        return True
+    text = str(error)
+    return "Socket is closed" in text or "connection dropped" in text.lower() or "SSH session not active" in text
+
+
+def transport_alive(client: paramiko.SSHClient | None) -> bool:
+    transport = client.get_transport() if client is not None else None
+    return transport is not None and transport.is_active()
 
 
 def run_server_action(client: paramiko.SSHClient, action: str) -> str:

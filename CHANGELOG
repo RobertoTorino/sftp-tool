@@ -1,3 +1,14 @@
+Changelog: 30-11-2026 12:00:00
+Fix errors in the log.
+- Connecting could fail with "LookupError: unknown encoding: idna" in the exe: the idna codec now loads at start-up.
+- A connection the server dropped (it went to sleep, restarted, or the network went away) was kept and every refresh
+  failed with "Socket is closed". The SFTP Client tab now notices it, reconnects with the same details and opens the
+  same remote folder again. Queued transfers wait for the new connection; the transfer that was cut off is listed under
+  Failed transfers as "Connection lost".
+- A lost connection or a canceled transfer is logged as a warning, not as an error with a traceback.
+- A local folder that cannot be read (an unplugged drive) keeps the folder that was shown, and is logged as a warning.
+  At start-up, a default folder that is gone opens the home folder.
+
 Changelog: 17-11-2026 11:28:47
 Change popup notification.
 

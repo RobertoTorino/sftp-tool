@@ -177,3 +177,30 @@ def test_server_action_reports_remote_errors() -> None:
 
     with pytest.raises(RuntimeError, match="sudo: a password is required"):
         run_server_action(client, "restart")
+
+
+def test_the_idna_codec_is_loaded_with_the_connection_module() -> None:
+    # The one-file exe could not load it on the first DNS lookup ("LookupError: unknown encoding: idna").
+    import sys
+    import sftp_tools.connection  # noqa: F401
+    assert "encodings.idna" in sys.modules
+    assert "example.org".encode("idna") == b"example.org"
+
+
+@pytest.mark.parametrize("error", [
+    OSError("Socket is closed"),
+    paramiko.SSHException("Server connection dropped: "),
+    paramiko.SSHException("SSH session not active"),
+    EOFError(),
+    ConnectionResetError(),
+])
+def test_a_dropped_session_counts_as_a_lost_connection(error) -> None:
+    from sftp_tools.connection import is_connection_lost
+    assert is_connection_lost(error)
+
+
+@pytest.mark.parametrize("error", [PermissionError("Permission denied"), FileNotFoundError(2, "No such file"),
+                                   paramiko.AuthenticationException("Authentication failed.")])
+def test_a_refused_operation_is_not_a_lost_connection(error) -> None:
+    from sftp_tools.connection import is_connection_lost
+    assert not is_connection_lost(error)

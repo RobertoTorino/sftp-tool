@@ -41,7 +41,7 @@ from .common import (
     make_file_table,
     trust_unknown_host,
 )
-from .connection import UnknownHostKeyError, connect_ssh, validate_password_requirements
+from .connection import UnknownHostKeyError, connect_ssh, transport_alive, validate_password_requirements
 from .formatting import format_datetime, format_size
 from .settings import current_settings
 from .sound import play_beep
@@ -82,6 +82,8 @@ class SftpClientTab(QWidget):
         self._sftp: paramiko.SFTPClient | None = None
         self._worker: TaskRunner | None = None
         self._workers: set[TaskRunner] = set()
+        self._shown_local: str | None = None        # the local folder the list shows
+        self._reconnect_to: str | None = None       # after a lost connection: the remote folder to open again
 
         local_group = QGroupBox("Local")
         local_layout = QVBoxLayout(local_group)
@@ -180,6 +182,14 @@ class SftpClientTab(QWidget):
 
     def _show_task_error(self, message: str) -> None:
         self._worker = None
+        if self._ssh is not None and not transport_alive(self._ssh):
+            self._connection_lost()
+            return
+        if self._reconnect_to is not None:
+            # Reconnecting after a lost connection failed: say so plainly, once.
+            self._reconnect_to = None
+            self.queue.abort_all("Connection lost")
+            message = f"The connection to the server was lost and could not be restored.\n\n{message}"
         self.connect_changed.emit("Disconnect" if self._ssh is not None else "Connect", True)
         self.status.setText("Operation failed")
         self.status_changed.emit("Connection/operation error", "error")
@@ -260,7 +270,12 @@ class SftpClientTab(QWidget):
         get_logger().info("SFTP connected")
         self.status_changed.emit("Connected", "success")
         self.remote_table.accept_files = True
-        self.remote_path.setText(self._remote_home())
+        if self._reconnect_to is not None:
+            get_logger().info("SFTP reconnected")
+            self.remote_path.setText(self._reconnect_to)
+            self._reconnect_to = None
+        else:
+            self.remote_path.setText(self._remote_home())
         self.refresh_remote()
 
     def _remote_home(self) -> str:
@@ -273,6 +288,29 @@ class SftpClientTab(QWidget):
         if home.startswith("/home/"):
             home = "/var" + home
         return home
+
+    def _connection_lost(self) -> None:
+        """The server dropped the session (it slept, restarted, or the network went away): close what is left and
+        connect again with the same details, back in the same remote folder."""
+        get_logger().warning("SFTP connection lost; reconnecting")
+        folder = self.remote_path.text().strip() or "/"
+        if self._connection_values is None:
+            self._close_connection()
+            return
+        # Queued transfers wait for the new connection; the one that was cut off is in Failed ("Connection lost"),
+        # not restarted, as a partly written file must not be taken for a whole one.
+        self.queue.pause()
+        for closable in (self._sftp, self._ssh):
+            try:
+                if closable is not None:
+                    closable.close()
+            except Exception:
+                pass
+        self._sftp = None
+        self._ssh = None
+        self.remote_table.accept_files = False
+        self._reconnect_to = folder
+        self._start_connection(self._connection_values)
 
     def _close_connection(self) -> None:
         self.queue.abort_all()
@@ -294,10 +332,19 @@ class SftpClientTab(QWidget):
             entries = list(os.scandir(path))
             entries.sort(key=lambda item: (not item.is_dir(follow_symlinks=True), item.name.casefold()))
         except OSError as error:
-            get_logger().error("Cannot read local folder %s: %s", path, error)
+            # A folder that is gone (an unplugged drive, a typo) is the user's to fix, not an app error.
+            get_logger().warning("Cannot read local folder %s: %s", path, error)
+            fallback = self._shown_local or os.path.expanduser("~")
+            self.local_path.setText(fallback)
+            if self._shown_local is None:
+                # At start-up (the default folder is gone): show the home folder instead.
+                if os.path.isdir(fallback) and fallback != path:
+                    self.refresh_local()
+                return
             PlainMessageBox.critical(self, "Cannot read local folder", str(error))
             return
 
+        self._shown_local = path
         self.local_path.setText(path)
         self.local_table.setSortingEnabled(False)      # a sorted insert moves the row the next cell goes to
         self.local_table.setRowCount(0)
@@ -327,6 +374,9 @@ class SftpClientTab(QWidget):
 
     def refresh_remote(self) -> None:
         if self._sftp is None:
+            return
+        if self._worker is None and self._ssh is not None and not transport_alive(self._ssh):
+            self._connection_lost()
             return
         path = self.remote_path.text().strip() or "/"
         self.status.setText("Reading remote folder…")
