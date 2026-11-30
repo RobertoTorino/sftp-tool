@@ -76,6 +76,14 @@ def git(*args: str, capture: bool = True) -> str:
     return (result.stdout or "").rstrip()      # not lstrip: porcelain status lines start with a space
 
 
+def python_for_tests(src: Path = ROOT) -> str:
+    """The checkout's virtual environment (.venv) when it has one, else the Python running this script."""
+    for python in (src / ".venv" / "Scripts" / "python.exe", src / ".venv" / "bin" / "python"):
+        if python.is_file():
+            return str(python)
+    return sys.executable
+
+
 def write_lf(path: Path, text: str) -> None:
     path.write_text(text, encoding="utf-8", newline="\n")
 
@@ -122,7 +130,7 @@ def main(argv: list[str]) -> int:
     write_lf(version_path, version + "\n")
     write_lf(init_path, set_init_version(old_init, version))
     print(f"{current} -> {version}; running the tests ...")
-    tests = subprocess.run([sys.executable, "-m", "pytest", "-q", "tests"], cwd=ROOT)
+    tests = subprocess.run([python_for_tests(), "-m", "pytest", "-q", "tests"], cwd=ROOT)
     if tests.returncode:
         write_lf(version_path, old_version)
         write_lf(init_path, old_init)

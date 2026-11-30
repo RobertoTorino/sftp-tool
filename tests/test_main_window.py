@@ -23,7 +23,7 @@ def test_window_has_the_suite_header_and_shows_the_states(qapp) -> None:
     assert window.sftp_box.value.text() == "Disconnected"
     assert window.server_box.value.text() == "Not checked"
     window.server_tab._show_status("active")
-    assert window.server_box.value.text() == "sshd is running"
+    assert window.server_box.value.text() == "Running"
     assert "#2e7d32" in window.server_box.styleSheet()
     window.server_tab._show_status("inactive")
     assert "#ef6c00" in window.server_box.styleSheet()
@@ -49,10 +49,10 @@ def test_changed_settings_reach_the_queue_and_the_lists(qapp, tmp_path, monkeypa
 
 
 @pytest.mark.parametrize(
-    ("state", "active", "button_text", "status_text", "tone"),
+    ("state", "active", "button_text", "status_text", "header_value", "tone"),
     [
-        ("active", True, "Stop sshd", "sshd is running.", "success"),
-        ("inactive", False, "Start sshd", "sshd is stopped.", "warning"),
+        ("active", True, "Stop sshd", "sshd is running.", "Running", "success"),
+        ("inactive", False, "Start sshd", "sshd is stopped.", "Stopped", "warning"),
     ],
 )
 def test_server_status_updates_pill_and_toggle_button(
@@ -60,6 +60,7 @@ def test_server_status_updates_pill_and_toggle_button(
     active: bool,
     button_text: str,
     status_text: str,
+    header_value: str,
     tone: str,
 ) -> None:
     tab = ServerManagerTab()
@@ -73,7 +74,7 @@ def test_server_status_updates_pill_and_toggle_button(
     assert tab.toggle_service_button.text() == button_text
     assert tab.toggle_service_button.isEnabled()
     assert tab.status.text() == status_text
-    assert emitted[-1] == (status_text.rstrip("."), tone)
+    assert emitted[-1] == (header_value, tone)
     tab.close()
 
 
@@ -419,3 +420,30 @@ def test_a_missing_local_folder_keeps_the_folder_that_was_shown(qapp, tmp_path, 
     tab.refresh_local()
     assert tab.local_path.text() == str(tmp_path)
     assert len(shown) == 1
+
+
+def test_the_logs_pill_opens_the_log(qapp, tmp_path, monkeypatch) -> None:
+    log = tmp_path / "sftp-tools.log"
+    opened = []
+    monkeypatch.setattr(main_window, "open_log_file", lambda path: opened.append(path))
+    window = MainWindow(log_path=log)
+    window.logs_pill.click()
+    assert opened == [log]
+    window.close()
+
+
+def test_no_header_value_is_cut_off_at_the_minimum_width(qapp) -> None:
+    window = MainWindow()
+    window.show()
+    window.resize(window.minimumSizeHint().width(), 820)
+    qapp.processEvents()
+    assert window.width() == window.minimumSizeHint().width()
+    widths = {pill.width() for pill in window.header_pills}
+    assert len(widths) == 1                     # all five as wide as the widest
+    cases = [(window.sftp_box, v) for v in client_tab.HEADER_VALUES]         + [(window.server_box, v) for v in server_tab.HEADER_VALUES]         + [(window.connect_pill, v) for v in client_tab.CONNECT_VALUES]
+    for pill, value in cases:
+        pill.set_value(value)
+        qapp.processEvents()
+        assert pill.value.width() >= pill.value.sizeHint().width(), value
+        assert window.width() == window.minimumSizeHint().width(), value     # a state never widens the window
+    window.close()

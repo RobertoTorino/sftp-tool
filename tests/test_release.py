@@ -44,3 +44,11 @@ def test_the_top_entry_and_its_summary():
 def test_a_changelog_without_an_entry_is_refused():
     with pytest.raises(SystemExit):
         release.top_entry("Some text\n")
+
+
+def test_the_tests_run_with_the_checkouts_virtual_environment(tmp_path):
+    assert release.python_for_tests(tmp_path) == release.sys.executable
+    python = tmp_path / ".venv" / "Scripts" / "python.exe"
+    python.parent.mkdir(parents=True)
+    python.write_text("")
+    assert release.python_for_tests(tmp_path) == str(python)

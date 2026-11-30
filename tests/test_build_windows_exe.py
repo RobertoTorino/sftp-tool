@@ -91,3 +91,14 @@ def test_python_license_is_found_or_the_build_stops():
         assert "LICENSE.txt" in str(error)
     else:
         assert "PYTHON SOFTWARE FOUNDATION" in path.read_text(encoding="utf-8", errors="replace").upper()
+
+
+def test_the_build_uses_the_checkouts_virtual_environment(tmp_path, monkeypatch):
+    python = tmp_path / ".venv" / "Scripts" / "python.exe"
+    python.parent.mkdir(parents=True)
+    python.write_text("")
+    monkeypatch.setattr(bwe.sys, "prefix", str(tmp_path / "elsewhere"))
+    assert bwe.venv_python(tmp_path) == python
+    monkeypatch.setattr(bwe.sys, "prefix", str(tmp_path / ".venv"))
+    assert bwe.venv_python(tmp_path) is None                # already in it: no second run
+    assert bwe.venv_python(tmp_path / "no-venv") is None

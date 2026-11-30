@@ -18,6 +18,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import subprocess
 import sys
 import sysconfig
 import tempfile
@@ -172,7 +173,22 @@ def build(out: Path, src: Path = ROOT) -> tuple[Path, Path]:
     return archive, checksum
 
 
+def venv_python(src: Path = ROOT) -> Path | None:
+    """The checkout's virtual environment (.venv), when it has one and this script does not already run in it."""
+    for python in (src / ".venv" / "Scripts" / "python.exe", src / ".venv" / "bin" / "python"):
+        if python.is_file():
+            if Path(sys.prefix).resolve() == (src / ".venv").resolve():
+                return None
+            return python
+    return None
+
+
 def main(argv: list[str]) -> int:
+    python = venv_python()
+    if python is not None:
+        # Build with the packages of .venv, as an activated environment would: run this script again with its Python.
+        print(f"Using the virtual environment: {python}", flush=True)
+        return subprocess.run([str(python), __file__, *argv]).returncode
     if len(argv) != 1:
         print(__doc__.strip().splitlines()[2].strip(), file=sys.stderr)
         return 2
